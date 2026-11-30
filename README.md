@@ -368,3 +368,12 @@ This exports `/tmp/nfl-research-preview.html` from the full-app VM harness with
 inline CSS, working chart filters, 12 synthetic logs, and a dated SEA/SF locked
 matchup. It is explicitly test data, not a live-data validation. Browser/device
 visual review remains a separate check.
+
+### Ranking alignment (November 30)
+
+The bets view now renders the same engine-backed shortlist as the main
+shortlist, including its eligibility rules, captured prices, estimated return,
+and research caveats. `getMarketEdges` also reads engine candidates instead of
+reconstructing predictions from raw historical clear rates. Legacy historical
+helpers remain uncalled; production engine policies and H2H are unchanged.
+No additional AI or streak bonuses were added to the shortlist ordering.

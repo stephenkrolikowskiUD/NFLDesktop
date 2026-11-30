@@ -5,6 +5,14 @@ const vm = require('node:vm');
 const {test} = require('node:test');
 const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
 
+test('bets view and market candidates delegate to engine-backed rankings',()=>{
+  const rows=[{name:'Engine candidate',edge:.04}];
+  const candidates=loadFunction('getMarketEdges',{getConvictionLegs:()=>rows});
+  assert.equal(candidates(),rows);
+  const render=loadFunction('renderBetsBoardView',{renderTonightShortlist:()=>'<p>Engine board</p>'});
+  assert.equal(render('old convergence scoring'),'<p>Engine board</p>');
+});
+
 test('team prices only compete at identical selection and line',()=>{
   const choose=loadFunction('bestIdenticalGameQuotes',{
     rowField:(r,k)=>r[k],gameMarketSelectionText:r=>r.SELECTION,

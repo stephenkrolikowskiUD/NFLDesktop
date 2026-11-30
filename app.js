@@ -1254,6 +1254,9 @@ function isActionableMarketEdgeSide(metric,lean,odds){
 }
 
 function getMarketEdges(){
+  return getConvictionLegs();
+}
+function getHistoricalMarketEdgesLegacy(){
   return getMemo("marketEdges",()=>{
   if(!st.props.length)return[];
   const bets=[];
@@ -3705,7 +3708,10 @@ function renderDraftBoardView(convergenceHTML){
   return html;
 }
 
-function renderBetsBoardView(convergenceHTML){
+function renderBetsBoardView(){
+  return renderTonightShortlist();
+}
+function renderHistoricalBetsBoardLegacy(convergenceHTML){
   let html="";
       const allBets=getMarketEdges();
       const posEV=allBets.filter(b=>b.edge>=0.05);
