@@ -34,7 +34,8 @@ jobs:
       NFL_ODDS_CREDIT_FLOOR: "500"
       NFL_PROPS_WINDOW_DAYS: "2"
       NFL_REUSE_SHEET_PROPS: ${{ inputs.reuse_sheet_props && 'true' || 'false' }}
-      NFL_KEEP_REFERENCE_TABS: ${{ inputs.publish_reference_tabs && 'true' || 'false' }}
+      # Scheduled runs refresh injury context; manual runs use the checkbox.
+      NFL_KEEP_REFERENCE_TABS: ${{ (github.event_name == 'schedule' || inputs.publish_reference_tabs) && 'true' || 'false' }}
     steps:
       - name: Check out repo
         uses: actions/checkout@v4
