@@ -6,6 +6,22 @@ from NFLGrader1 import unresolved_stat_updates, pick_perf_prepare_df
 
 
 class UnresolvedGradingTests(unittest.TestCase):
+    def test_identity_and_matchup_must_agree(self):
+        pick = pd.Series(dict(player='Example', player_id='p1', SEASON=2026, WEEK=5,
+                              team='LAR', opponent='NE'))
+        log = dict(player_display_name='Example', player_id='p1', season=2026, week=5,
+                   team='LA', opponent_team='NE', receptions=3)
+        def status(*rows):
+            return grader.find_actual(pick, *grader.build_box_lookup(pd.DataFrame(rows))[:3])[1]
+        self.assertEqual(status(log), 'ok')
+        self.assertEqual(status(dict(log, player_id='p2')), 'not_found')
+        self.assertEqual(status(dict(log, team='SEA')), 'matchup_mismatch')
+        self.assertEqual(status(dict(log, opponent_team='BUF')), 'matchup_mismatch')
+        self.assertEqual(status(log, dict(log, receptions=4)), 'ambiguous')
+        pick['player_id'] = ''
+        self.assertEqual(status(log), 'ok')
+        self.assertEqual(status(log, dict(log, player_id='p2')), 'ambiguous')
+
     def test_real_grader_missing_log_retries_then_resolves(self):
         row = dict(HIT='', RESULT='', player='Example', player_id='p1', team='NE',
                    SEASON='2026', WEEK='5', prop_type='REC', line='2.5', lean='OVER',
@@ -21,7 +37,7 @@ class UnresolvedGradingTests(unittest.TestCase):
              patch('nflverse_loader.load_player_stats',return_value=pd.DataFrame()), \
              patch.object(grader,'build_kickoff_lookup',return_value={}), \
              patch.object(grader,'build_schedule_result_lookup',return_value={}), \
-             patch.object(grader,'validate_pick_schedule_context',return_value=(True,'')), \
+             patch.object(grader,'validate_pick_schedule_context',wraps=grader.validate_pick_schedule_context) as validate, \
              patch.object(grader,'pick_is_ready',return_value=True), \
              patch.object(grader,'build_box_lookup',return_value=({}, {}, set(), {('NE',2026.,5.)})), \
              patch.object(grader,'find_actual',return_value=(None,'missing')) as find:
@@ -30,6 +46,12 @@ class UnresolvedGradingTests(unittest.TestCase):
             def value(field):
                 address=f'{grader.col_letter(list(row).index(field))}2'
                 return next(c['values'][0][0] for c in cells if c['range']==address)
+            self.assertEqual(value('GRADE_AUDIT_STATUS'), 'NO_SCHEDULE_MATCH')
+            self.assertEqual(value('HIT'), '')
+            find.assert_not_called()
+            validate.return_value = (True, '')
+            grader.grade_daily_picks(client)
+            cells=ws.batch_update.call_args.args[0]
             self.assertEqual(value('RESULT'),'UNRESOLVED_DATA')
             self.assertEqual(value('HIT'),'')
             row['RESULT']='UNRESOLVED_DATA'

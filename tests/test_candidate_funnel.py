@@ -34,6 +34,10 @@ class CandidateFunnelTests(unittest.TestCase):
         props = pd.DataFrame([dict(player='Audit Player',metric='RUSH_YDS',line=25.5,
             best_over_odds=-110,best_under_odds=-110,market_over_probability=.5,
             market_under_probability=.5,event_away_abbr='LA',event_home_abbr='B')])
+        mixed = pd.concat([current, current.assign(player_id='other', rushing_yards=999)])
+        ctx = build_player_context(props, history, projections, pd.DataFrame(),
+                                   active_week=8, active_season=2026, current_game_logs=mixed)
+        self.assertEqual(ctx.iloc[0].current_games, 7)
         for team, expected in [('Z','UNKNOWN'), ('LAR','CURRENT_WEEK'), ('','UNKNOWN')]:
             injuries = pd.DataFrame([dict(season=2026,week=8,gsis_id='other',report_status='',team=team)])
             ctx = build_player_context(props,history,projections,injuries,active_week=8,

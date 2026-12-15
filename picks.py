@@ -487,6 +487,13 @@ def build_player_context(props_board: pd.DataFrame, game_logs: pd.DataFrame,
             current_logs[current_logs["_name_norm"] == prop["_name_norm"]]
             if not current_logs.empty else pd.DataFrame()
         )
+        if not player_current_logs.empty and "player_id" in player_logs:
+            history_id = str(player_logs["player_id"].dropna().iloc[0]).strip()
+            if "player_id" not in player_current_logs:
+                player_current_logs = player_current_logs.iloc[:0]
+            else:
+                ids = player_current_logs["player_id"].fillna("").astype(str).str.strip()
+                player_current_logs = player_current_logs.loc[ids.eq(history_id) & ids.ne("")]
         current_actuals = player_current_logs.apply(
             lambda r: actual_value_for_metric(r, prop["metric"]), axis=1
         ).dropna() if not player_current_logs.empty else pd.Series(dtype=float)

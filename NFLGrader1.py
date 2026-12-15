@@ -239,14 +239,10 @@ def pick_is_ready(pick: pd.Series, kickoff_lookup: dict, now) -> bool:
 def build_box_lookup(game_logs: pd.DataFrame):
     """Returns (by_id, by_name, name_ambiguous, team_week_has_data).
 
-    by_id is keyed on (player_id, season, week) — the primary, unambiguous
-    path since picks already carry player_id. by_name exists only for rows
-    that somehow lack one; name_ambiguous flags (name, season, week) keys that
-    map to more than one player_id, mirroring MLB's refusal to guess between
-    two same-named players rather than silently picking one.
+    Duplicate player-week keys map to None. The legacy name path also
+    rejects duplicate logs, even when the duplicated ID is the same.
     """
     by_id, by_name = {}, {}
-    name_identity = {}
     name_ambiguous = set()
     team_week_has_data = set()
 
@@ -255,36 +251,46 @@ def build_box_lookup(game_logs: pd.DataFrame):
         pid = row.get("player_id")
         team = row.get("team")
         if pd.notna(team):
-            team_week_has_data.add((team, season, week))
-        if pd.notna(pid):
-            by_id[(str(pid), season, week)] = row
+            team_week_has_data.add((normalize_team_abbr(team), season, week))
+        if pd.notna(pid) and str(pid).strip():
+            key = (str(pid).strip(), season, week)
+            by_id[key] = None if key in by_id else row
 
         name_key = (normalize_person_name(row.get("player_display_name"), keep_digits=True, strip_chars="'`\\."), season, week)
-        name_identity.setdefault(name_key, set()).add(str(pid))
-        if name_key not in by_name:
+        if name_key in by_name:
+            name_ambiguous.add(name_key)
+        else:
             by_name[name_key] = row
-
-    for key, ids in name_identity.items():
-        if len(ids) > 1:
-            name_ambiguous.add(key)
 
     return by_id, by_name, name_ambiguous, team_week_has_data
 
 
 def find_actual(pick: pd.Series, by_id: dict, by_name: dict, name_ambiguous: set):
-    """Returns (log_row_or_None, status) where status is 'ok', 'ambiguous', or
-    'not_found'."""
+    """A supplied ID is authoritative. Legacy names must identify one game log."""
     season, week = safe_float(pick.get("SEASON")), safe_float(pick.get("WEEK"))
-    pid = str(pick.get("player_id") or "").strip()
-    if pid and (pid, season, week) in by_id:
-        return by_id[(pid, season, week)], "ok"
-
-    name_key = (normalize_person_name(pick.get("player"), keep_digits=True, strip_chars="'`\\."), season, week)
-    if name_key in name_ambiguous:
-        return None, "ambiguous"
-    if name_key in by_name:
-        return by_name[name_key], "ok"
-    return None, "not_found"
+    pid = pick.get("player_id")
+    if pd.notna(pid) and str(pid).strip():
+        key = (str(pid).strip(), season, week)
+        if key not in by_id:
+            return None, "not_found"
+        row = by_id[key]
+        if row is None:
+            return None, "ambiguous"
+    else:
+        name_key = (normalize_person_name(pick.get("player"), keep_digits=True, strip_chars="'`\\."), season, week)
+        if not name_key[0] or name_key in name_ambiguous:
+            return None, "ambiguous"
+        row = by_name.get(name_key)
+        if row is None:
+            return None, "not_found"
+        log_id = row.get("player_id")
+        if pd.notna(log_id) and by_id.get((str(log_id).strip(), season, week)) is None:
+            return None, "ambiguous"
+    team, opponent = fallback_matchup_pair(pick)
+    if (not team or not opponent or normalize_team_abbr(row.get("team")) != team
+            or normalize_team_abbr(row.get("opponent_team")) != opponent):
+        return None, "matchup_mismatch"
+    return row, "ok"
 
 
 def build_schedule_result_lookup(schedule: pd.DataFrame) -> dict:
@@ -481,11 +487,17 @@ def grade_daily_picks(client) -> None:
     col_idx = {name: i for i, name in enumerate(header)}
     updates = []
     invalid_context = 0
+    deferred = []
     for idx, pick in pending_context_rows.iterrows():
         valid, reason = validate_pick_schedule_context(pick, schedule_results)
         if valid:
             continue
         sheet_row = idx + 2
+        if reason == "NO_SCHEDULE_MATCH":
+            # A partial schedule is not evidence of a bad pick. Retry next run.
+            deferred.append(idx)
+            updates.extend(unresolved_stat_updates(sheet_row, reason, datetime.now(eastern).isoformat()))
+            continue
         invalid_context += 1
         updates.extend([
             (sheet_row, "PRIOR_HIT", str(pick.get("HIT") or "")),
@@ -504,7 +516,7 @@ def grade_daily_picks(client) -> None:
     if invalid_context:
         print(f"   ⛔ quarantined {invalid_context} row(s) with invalid schedule context")
 
-    ungraded = df[df["HIT"].astype(str).str.strip() == ""]
+    ungraded = df[df["HIT"].astype(str).str.strip() == ""].drop(index=deferred)
     print(f"   {len(ungraded)} ungraded row(s)")
     if ungraded.empty:
         if updates:
@@ -554,13 +566,15 @@ def grade_daily_picks(client) -> None:
             if status == "ambiguous":
                 ambiguous_skipped += 1
                 updates.extend(unresolved_stat_updates(sheet_row, "AMBIGUOUS_PLAYER_IDENTITY", now.isoformat()))
-                print(f"   ⚠️  {pick.get('player')} (wk {pick.get('WEEK')}) — name maps to >1 player_id; "
+                print(f"   ⚠️  {pick.get('player')} (wk {pick.get('WEEK')}) — ambiguous player logs; "
                       f"leaving ungraded rather than risk grading the wrong person")
                 continue
 
             if log_row is None:
                 reason = ("MISSING_PLAYER_LOG_PARTICIPATION_UNVERIFIED"
                           if team_week_key in team_week_has_data else "TEAM_STATS_NOT_AVAILABLE")
+                if status == "matchup_mismatch":
+                    reason = "PLAYER_LOG_MATCHUP_UNVERIFIED"
                 updates.extend(unresolved_stat_updates(sheet_row, reason, now.isoformat()))
                 unresolved += 1
                 continue
