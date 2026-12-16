@@ -16,7 +16,8 @@ def quote_is_fresh(value, now=None):
         return False
 
 
-def assess_role(history, current, metric, team, teammate_absences=""):
+def assess_role(history, current, metric, team, teammate_absences="", *,
+                active_week=None, team_weeks=None):
     opportunity = ("targets" if metric in {"REC", "REC_YDS", "REC_TDS"}
                    else "carries" if metric in {"CARRIES", "RUSH_YDS", "RUSH_TDS"}
                    else "attempts" if metric in {"ATT", "COMP", "PASS_YDS", "PASS_TDS", "INT"}
@@ -36,6 +37,14 @@ def assess_role(history, current, metric, team, teammate_absences=""):
         result["role_reason"] = "Duplicate game usage requires review"
         return result
     recent = current.sort_values(game_key).tail(3)
+    if active_week is not None:
+        # Byes do not count as missed games. A player's last three appearances
+        # must also be the team's last three games, not just any three logs.
+        expected = (sorted(set(team_weeks))[-3:] if team_weeks is not None
+                    else list(range(active_week - 3, active_week)))
+        if len(expected) != 3 or recent["week"].tolist() != expected or expected[-1] < active_week - 2:
+            result.update(role_status="UNCERTAIN", role_reason="Missing recent team games or returning from absence")
+            return result
     values = pd.to_numeric(recent[opportunity], errors="coerce").dropna()
     baseline = pd.to_numeric(history[opportunity], errors="coerce").dropna()
     if not values.between(0, float("inf"), inclusive="left").all() or not baseline.between(0, float("inf"), inclusive="left").all():

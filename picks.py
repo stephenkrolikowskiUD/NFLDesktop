@@ -412,13 +412,28 @@ def normalize_team_abbr(value) -> str:
     return TEAM_ABBR_ALIASES.get(team, team)
 
 
+def recent_team_weeks(schedule, season, week):
+    weeks = {}
+    if schedule is None or week is None or not {"week","season","home_team","away_team"}.issubset(schedule):
+        return weeks
+    for game in schedule.to_dict("records"):
+        if game.get("game_type", "REG") != "REG" or game["season"] != season:
+            continue
+        if pd.isna(game["week"]) or not 0 < game["week"] < week:
+            continue
+        for side in ("home_team", "away_team"):
+            weeks.setdefault(normalize_team_abbr(game[side]), set()).add(game["week"])
+    return weeks
+
+
 def build_player_context(props_board: pd.DataFrame, game_logs: pd.DataFrame,
                          projections: pd.DataFrame, injuries: pd.DataFrame,
                          active_week: int | None = None,
                          eligible_player_ids: set[str] | None = None,
                          current_game_logs: pd.DataFrame | None = None,
                          team_matchups: pd.DataFrame | None = None,
-                         active_season: int | None = None) -> pd.DataFrame:
+                         active_season: int | None = None,
+                         schedule: pd.DataFrame | None = None) -> pd.DataFrame:
     """One row per real prop line, with a calibrated model signal and context.
 
     Mirrors MLB's approach of only presenting players who have a REAL prop
@@ -437,6 +452,11 @@ def build_player_context(props_board: pd.DataFrame, game_logs: pd.DataFrame,
     logs = game_logs.copy()
     logs["_name_norm"] = logs["player_display_name"].map(_norm_name)
     current_logs = current_game_logs.copy() if current_game_logs is not None else pd.DataFrame()
+    team_weeks = recent_team_weeks(schedule, active_season, active_week)
+    if active_season is not None and "season" in current_logs:
+        current_logs = current_logs[pd.to_numeric(current_logs["season"], errors="coerce") == active_season].copy()
+    if "team" in current_logs:
+        current_logs["team"] = current_logs["team"].map(normalize_team_abbr)
     if not current_logs.empty and "player_display_name" in current_logs.columns:
         current_logs["_name_norm"] = current_logs["player_display_name"].map(_norm_name)
         if active_week is not None and "week" in current_logs:
@@ -572,7 +592,9 @@ def build_player_context(props_board: pd.DataFrame, game_logs: pd.DataFrame,
         role_absences = _team_absence_context(
             injury_reports, prop["metric"], proj_row.get("position", ""))
         role = assess_role(player_logs, player_current_logs, prop["metric"],
-                           current_team, role_absences.get(current_team, ""))
+                           current_team, role_absences.get(current_team, ""),
+                           active_week=active_week,
+                           team_weeks=team_weeks.get(current_team, ()) if schedule is not None else None)
         if role["role_status"] != "STABLE":
             # Old-role production cannot justify an edge for an uncertain role.
             over_probability, over_evidence_games = _market_anchored_probability(

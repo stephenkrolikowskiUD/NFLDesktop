@@ -3375,7 +3375,7 @@ function renderModelPicksView(convergenceHTML,{title=weeklyPickLabel(),subtitle=
 function renderDailyPicksView(convergenceHTML){
   const sourceNote=st.currentPicksAvailable
     ?`Focused on the nearest upcoming game day. The full ${weeklyPickLabel()} board stays in ${weeklyPickLabel()}.`
-    :"Picks_Current is unavailable, so this view is temporarily showing the latest archived snapshot.";
+    :"Current picks are unavailable. Archived selections remain in Pick History.";
   return renderModelPicksView(convergenceHTML,{
     title:dailyPickLabel(),
     subtitle:"The focused slate for the next scheduled NFL game day.",
@@ -5375,7 +5375,7 @@ function loadAllData(){
     .catch(error=>{reportNonFatal("Picks_Weekly unavailable; using the next game-day board as a temporary weekly fallback.",error,"Week 1 board is unavailable; showing the next game-day board.");return{available:false,rows:[]}}),
   fetchSheet("Picks_Current")
     .then(rows=>({available:true,rows}))
-    .catch(error=>{reportNonFatal("Picks_Current unavailable; using Daily_Picks history fallback.",error,"Current model picks are unavailable; showing the latest history snapshot.");return{available:false,rows:[]}}),
+    .catch(error=>{reportNonFatal("Picks_Current unavailable.",error,"Current model picks are unavailable. Retry to refresh.");return{available:false,rows:[]}}),
   fetchOptionalSheet("Daily_Picks"),
   fetchOptionalSheet("Player_Props","Sportsbook markets are unavailable."),
   fetchOptionalSheet("All_Books_Props"),
@@ -5417,10 +5417,10 @@ function loadAllData(){
   st.weeklyPicksAvailable=!!weeklyPickSource.available;
   st.currentPicksAvailable=!!currentPickSource.available;
   st.weeklyPicks=weeklyPickSource.available?normalizedWeeklyPicks:normalizedCurrentPicks;
-  st.picks=currentPickSource.available?normalizedCurrentPicks:st.picksHistory;
+  st.picks=currentPickSource.available?normalizedCurrentPicks:[];
   console.log(
     `📍 Picks source: ${weeklyPickSource.available?"Picks_Weekly":"Picks_Current fallback"} / `+
-    `${currentPickSource.available?"Picks_Current":"Daily_Picks fallback"} `+
+    `${currentPickSource.available?"Picks_Current":"current picks unavailable"} `+
     `(${st.weeklyPicks.length} weekly, ${st.picks.length} daily, ${st.picksHistory.length} history)`
 	  );
 	  st.props=normalizeKeys(cleanRows(props));

@@ -5,6 +5,13 @@ const vm = require('node:vm');
 const {test} = require('node:test');
 const source = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
 
+test('a missing current feed never promotes archived research',()=>{
+  const ctx={st:{picksHistory:[{player:'Archive'}]},currentPickSource:{available:false},normalizedCurrentPicks:[]};
+  vm.runInNewContext(source.match(/st\.picks=currentPickSource[^;]+;/)[0],ctx);
+  assert.equal(ctx.st.picks.length,0);
+  assert.equal(ctx.st.picksHistory.length,1);
+});
+
 test('bets view and market candidates delegate to engine-backed rankings',()=>{
   const rows=[{name:'Engine candidate',edge:.04}];
   const candidates=loadFunction('getMarketEdges',{getConvictionLegs:()=>rows});

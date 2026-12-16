@@ -6,6 +6,41 @@ from picks import recommendation_status, build_weekly_pick_board, _team_absence_
 
 
 class QualityTests(unittest.TestCase):
+    def test_clv_uses_team_aliases_and_only_fresh_pregame_matchups(self):
+        from unittest.mock import Mock
+        from NFLEnginev1 import refresh_clv_daily_picks
+        now = pd.Timestamp.now(tz="UTC")
+        future = (now + pd.Timedelta(hours=1)).isoformat()
+        prop = dict(event_away="Los Angeles Rams", event_home="Seattle Seahawks",
+                    event_away_abbr="LA", event_home_abbr="SEA", player="Example",
+                    metric="REC", line=5.5, commence_time=future, support_last_update=now.isoformat())
+        pick = dict(player="Example", team="LAR", opponent="SEA", prop_type="REC",
+                    line="4.5", SEASON="2026", WEEK="15", HIT="", CLV_OPEN_LINE="4.5",
+                    CLV_LATEST_LINE="", CLV_DELTA="", CLV_LAST_UPDATE="")
+        client = Mock()
+        ws = client.open_by_key.return_value.worksheet.return_value
+        ws.get_all_values.return_value = [list(pick), list(pick.values())]
+        board = pd.DataFrame([dict(prop, line=4.5, event_home_abbr="SF"),
+                              dict(prop, line=4.5, commence_time=now.isoformat()),
+                              dict(prop, line=4.5, support_last_update=""), prop])
+        refresh_clv_daily_picks(client,"test",board,timestamp_label="test",season=2026,week=15)
+        self.assertEqual([c["values"][0][0] for c in ws.batch_update.call_args.args[0]],
+                         ["4.5","5.5","1","test"])
+
+    def test_returning_player_and_scheduled_bye(self):
+        from picks import recent_team_weeks
+        games = pd.DataFrame([dict(season=2026, week=w, home_team="SEA", away_team="SF")
+                              for w in (11, 12, 14, 15)])
+        weeks = recent_team_weeks(games, 2026, 15)
+        history = pd.DataFrame({"targets":[5]*10})
+        def status(played):
+            recent = pd.DataFrame({"team":["SEA"]*3, "week":played, "targets":[5]*3})
+            return assess_role(history, recent, "REC", "SEA", active_week=15,
+                               team_weeks=weeks["SEA"])["role_status"]
+        self.assertEqual(status([11,12,14]), "STABLE")
+        self.assertEqual(status([1,2,3]), "UNCERTAIN")
+        self.assertEqual(status([10,11,14]), "UNCERTAIN")
+
     def test_stable_inactivity_is_not_participation(self):
         history = pd.DataFrame({'targets': [0] * 17})
         current = pd.DataFrame({'week': [1, 2, 3], 'team': ['A'] * 3, 'targets': [0, 0, 0]})

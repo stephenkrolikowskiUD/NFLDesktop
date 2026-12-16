@@ -1121,26 +1121,32 @@ def refresh_clv_daily_picks(client, sheet_id: str, props_board: pd.DataFrame, *,
             row.extend([""] * len(missing_clv))
 
     col_idx = {name: i for i, name in enumerate(header)}
-    required = {"player", "team", "prop_type", "line", "SEASON", "WEEK", "HIT"}
+    required = {"player", "team", "opponent", "prop_type", "line", "SEASON", "WEEK", "HIT"}
     if not required.issubset(col_idx):
         print("   ⚠️  Daily_Picks CLV: required columns missing, skipping refresh")
         return
 
+    from pick_quality import quote_is_fresh
+    checked_at = pd.Timestamp.now(tz="UTC")
     line_map = {}
     for _, prop in props_board.iterrows():
         try:
             line_val = float(prop.get("line"))
         except (TypeError, ValueError):
             continue
-        teams = {str(prop.get("event_home", "")).strip().upper(),
-                 str(prop.get("event_away", "")).strip().upper()}
-        teams.discard("")
-        if not teams:
+        kickoff = pd.to_datetime(prop.get("commence_time"), errors="coerce")
+        if (pd.isna(kickoff) or kickoff.tzinfo is None or kickoff <= checked_at
+                or not quote_is_fresh(prop.get("support_last_update"), checked_at)
+                or not abs(line_val) < float("inf")):
+            continue
+        home, away = (pk.normalize_team_abbr(prop.get(k + "_abbr", prop.get(k)))
+                      for k in ("event_home", "event_away"))
+        if not home or not away or home == away:
             continue
         key_base = (pk._norm_name(prop.get("player", "")),
                     str(prop.get("metric", "")).strip().upper())
-        for team in teams:
-            line_map.setdefault((*key_base, team), []).append(line_val)
+        for team, opponent in ((home, away), (away, home)):
+            line_map.setdefault((*key_base, team, opponent), []).append(line_val)
 
     updates = []
     refreshed = 0
@@ -1158,8 +1164,9 @@ def refresh_clv_daily_picks(client, sheet_id: str, props_board: pd.DataFrame, *,
 
         player_key = pk._norm_name(row[col_idx["player"]])
         metric = str(row[col_idx["prop_type"]]).strip().upper()
-        team = str(row[col_idx["team"]]).strip().upper()
-        candidates = line_map.get((player_key, metric, team), [])
+        team = pk.normalize_team_abbr(row[col_idx["team"]])
+        opponent = pk.normalize_team_abbr(row[col_idx["opponent"]])
+        candidates = line_map.get((player_key, metric, team, opponent), [])
         if not candidates:
             continue
 
@@ -1575,6 +1582,7 @@ def main():
                 eligible_player_ids=eligible_player_ids, current_game_logs=current_all_logs,
                 team_matchups=matchup_ratings,
                 active_season=schedule_season,
+                schedule=schedule,
             )
             excluded_unavailable = player_ctx.attrs.get("excluded_unavailable_props", 0)
             excluded_ineligible = player_ctx.attrs.get("excluded_ineligible_props", 0)
