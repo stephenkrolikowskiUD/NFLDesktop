@@ -247,6 +247,10 @@ def load_rosters(seasons=None) -> pd.DataFrame:
     return _load("rosters", seasons=seasons, fn_name="load_rosters")
 
 
+def load_weekly_rosters(seasons=None) -> pd.DataFrame:
+    return _load("rosters_weekly", seasons=seasons, fn_name="load_rosters_weekly")
+
+
 def load_ff_rankings(rank_type="draft", page_types=None) -> pd.DataFrame:
     """FantasyPros consensus rankings.
 

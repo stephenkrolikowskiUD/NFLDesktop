@@ -6,6 +6,33 @@ from NFLGrader1 import unresolved_stat_updates, pick_perf_prepare_df
 
 
 class UnresolvedGradingTests(unittest.TestCase):
+    def test_missing_kickoff_does_not_assume_midnight(self):
+        game = dict(season=2026, week=5, home_team='NE', away_team='BUF')
+        for fields in ({}, {'gameday':'2026-10-11'}, {'gametime':'13:00'}):
+            self.assertEqual(grader.build_kickoff_lookup(pd.DataFrame([{**game, **fields}])), {})
+
+    def test_participation_dnp_uses_no_stake_and_keeps_audit_reason(self):
+        row = dict(HIT='', RESULT='UNRESOLVED_DATA', player='Example', player_id='p1',
+                   team='NE', opponent='BUF', SEASON='2026', WEEK='5', prop_type='REC',
+                   line='2.5', lean='OVER', ACTUAL_STAT='', REALIZED_PROFIT='',
+                   ACTUAL_ROI_PER_PICK='', PICK_ODDS='-110', **{c:'' for c in grader.GRADE_AUDIT_COLUMNS})
+        book = Mock()
+        ws = book.worksheet.return_value
+        ws.get_all_values.return_value = [list(row),list(row.values())]
+        schedule = pd.DataFrame([dict(season=2026, week=5, home_team='NE', away_team='BUF',
+                                      gameday='2026-10-11', gametime='13:00')])
+        with patch.object(grader,'open_sheet_with_retry',return_value=book), \
+             patch('nflverse_loader.load_schedules',return_value=schedule), \
+             patch('nflverse_loader.load_player_stats',return_value=pd.DataFrame()), \
+             patch.object(grader,'pick_is_ready',return_value=True), \
+             patch('participation_evidence.load'), \
+             patch('participation_evidence.resolve',return_value=('DNP','DNP_WEEKLY_INACTIVE')):
+            grader.grade_daily_picks(Mock())
+        updates = {c['range']:c['values'][0][0] for c in ws.batch_update.call_args.args[0]}
+        for field, expected in [('HIT','DNP'), ('RESULT','DNP'), ('REALIZED_PROFIT','0'),
+                                ('GRADE_AUDIT_STATUS','DNP_WEEKLY_INACTIVE')]:
+            self.assertEqual(updates[grader.col_letter(list(row).index(field))+'2'], expected)
+
     def test_identity_and_matchup_must_agree(self):
         pick = pd.Series(dict(player='Example', player_id='p1', SEASON=2026, WEEK=5,
                               team='LAR', opponent='NE'))

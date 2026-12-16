@@ -37,6 +37,7 @@ import pandas as pd
 import pytz
 import gspread
 import json
+import participation_evidence
 
 from nfl_phase import PRESEASON_PHASE, REGULAR_SEASON_PHASE, infer_pick_phase
 from picks import (actual_value_for_metric, BINARY_METRICS, TEAM_MARKET_METRICS,
@@ -202,8 +203,11 @@ def build_kickoff_lookup(schedule: pd.DataFrame) -> dict:
     if schedule.empty:
         return lookup
     for _, g in schedule.iterrows():
+        if any(pd.isna(g.get(key)) or not str(g.get(key)).strip()
+               for key in ("gameday", "gametime")):
+            continue
         try:
-            kickoff = pd.to_datetime(f"{g.get('gameday','')} {g.get('gametime','00:00')}", errors="coerce")
+            kickoff = pd.to_datetime(f"{g['gameday']} {g['gametime']}", errors="coerce")
         except Exception:
             kickoff = pd.NaT
         if pd.isna(kickoff):
@@ -445,6 +449,7 @@ def grade_daily_picks(client) -> None:
         return
 
     header, data_rows = load_sheet_grid(ws)
+    original_header = list(header)
     if not data_rows:
         print("⏭️  Daily_Picks is empty — nothing to grade")
         return
@@ -536,6 +541,7 @@ def grade_daily_picks(client) -> None:
 
     now = datetime.now(eastern)
     graded = hits = misses = pushes = dnp = not_ready = ambiguous_skipped = unresolved = 0
+    participation = {}
 
     for idx, pick in ungraded.iterrows():
         sheet_row = idx + 2  # +1 for 0-index, +1 for header row
@@ -546,6 +552,7 @@ def grade_daily_picks(client) -> None:
         metric = str(pick.get("prop_type", "")).upper()
         team_week_key = (normalize_team_abbr(pick.get("team")), safe_float(pick.get("SEASON")), safe_float(pick.get("WEEK")))
         actual = None
+        audit_reason = "RESOLVED_FROM_GAME_LOG"
         line_val = safe_float(pick.get("line"))
 
         if metric in TEAM_MARKET_METRICS:
@@ -570,7 +577,31 @@ def grade_daily_picks(client) -> None:
                       f"leaving ungraded rather than risk grading the wrong person")
                 continue
 
-            if log_row is None:
+            if status == "not_found" and metric in participation_evidence.FIELDS and pick.get("player_id"):
+                season, week = int(float(pick["SEASON"])), int(float(pick["WEEK"]))
+                team, opponent = fallback_matchup_pair(pick)
+                game = schedule_results.get((season, week, team, opponent))
+                try:
+                    if season not in participation:
+                        participation[season] = None
+                        participation[season] = participation_evidence.load(nv, season)
+                    evidence = participation_evidence.resolve(
+                        game, team, opponent, str(pick["player_id"]).strip(), metric,
+                        stats, participation[season])
+                except Exception as exc:
+                    print(f"Participation evidence unavailable: {type(exc).__name__}")
+                    evidence = None
+                if evidence:
+                    actual, audit_reason = evidence
+                    if actual == "DNP":
+                        updates.extend([(sheet_row, "GRADE_AUDIT_STATUS", audit_reason),
+                                        (sheet_row, "GRADE_AUDIT_AT", now.isoformat())])
+                        updates.extend((sheet_row, field, "DNP") for field in ("ACTUAL_STAT", "RESULT", "HIT"))
+                        updates.extend((sheet_row, field, "0") for field in ("REALIZED_PROFIT", "ACTUAL_ROI_PER_PICK"))
+                        dnp += 1
+                        continue
+
+            if log_row is None and actual is None:
                 reason = ("MISSING_PLAYER_LOG_PARTICIPATION_UNVERIFIED"
                           if team_week_key in team_week_has_data else "TEAM_STATS_NOT_AVAILABLE")
                 if status == "matchup_mismatch":
@@ -579,9 +610,10 @@ def grade_daily_picks(client) -> None:
                 unresolved += 1
                 continue
 
-            actual = actual_value_for_metric(log_row, metric)
+            if log_row is not None:
+                actual = actual_value_for_metric(log_row, metric)
             actual = safe_float(actual)
-            if actual is None or line_val is None:
+            if actual is None or line_val is None or str(pick.get("lean", "")).upper() not in {"OVER","UNDER","FADE"}:
                 updates.extend(unresolved_stat_updates(sheet_row, "MISSING_STAT_OR_LINE", now.isoformat()))
                 unresolved += 1
                 continue
@@ -595,8 +627,8 @@ def grade_daily_picks(client) -> None:
             misses += 1
         graded += 1
 
-        if str(pick.get("RESULT", "")) == "UNRESOLVED_DATA":
-            updates.extend([(sheet_row, "GRADE_AUDIT_STATUS", "RESOLVED_FROM_GAME_LOG"),
+        if str(pick.get("RESULT", "")) == "UNRESOLVED_DATA" or audit_reason != "RESOLVED_FROM_GAME_LOG":
+            updates.extend([(sheet_row, "GRADE_AUDIT_STATUS", audit_reason),
                             (sheet_row, "GRADE_AUDIT_AT", now.isoformat())])
 
         profit = realized_profit_units(hit_str, pick.get("PICK_ODDS"))
@@ -614,6 +646,9 @@ def grade_daily_picks(client) -> None:
         cells = [{"range": f"{col_letter(col_idx[col])}{row}", "values": [[val]]}
                  for row, col, val in updates if col in col_idx]
         print(f"\n📤 Writing {len(cells)} cell updates to Daily_Picks...")
+        current_header, current_rows = load_sheet_grid(ws)
+        if current_header != header or [row[:len(original_header)] for row in current_rows] != data_rows:
+            raise RuntimeError("Daily picks changed during grading; retry before writing")
         ws.batch_update(cells)
 
     print(f"\n✅ Graded {graded} ({hits}-{misses}-{pushes} hit-miss-push), "
